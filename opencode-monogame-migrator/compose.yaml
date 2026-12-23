@@ -1,0 +1,117 @@
+services:
+  # Initialize persistent volume ownership for Ubuntu user
+  opencode-init:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    container_name: opencode-dotnet-init
+
+    user: root
+
+    command:
+      - sh
+      - -c
+      - |
+        mkdir -p \
+          /data/log \
+          /data/repos \
+          /state \
+          /dotnet \
+          /nuget \
+        && chown -R ${HOST_UID:-1000}:${HOST_GID:-1000} \
+          /data /state /dotnet /nuget
+
+    volumes:
+      - opencode-data:/data
+      - opencode-state:/state
+      - dotnet-home:/dotnet
+      - nuget-packages:/nuget
+
+    restart: "no"
+
+  opencode-dotnet:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: opencode-dotnet
+
+    init: true
+    stdin_open: true
+    tty: true
+
+    working_dir: /workspace
+
+    depends_on:
+      opencode-init:
+        condition: service_completed_successfully
+
+    command:
+      - opencode
+      - serve
+      - --hostname
+      - 0.0.0.0
+      - --port
+      - "4096"
+
+    expose:
+      - "4096"
+#    networks:
+#      default:
+#      opencode-supervisor:
+#        aliases:
+#          - opencode-dotnet
+    volumes:
+      # Shared project workspace
+      - type: bind
+        source: ./workspace
+        target: /workspace
+        bind:
+          create_host_path: true
+
+      # Persistent OpenCode data and state
+      - opencode-data:/home/ubuntu/.local/share/opencode
+      - opencode-state:/home/ubuntu/.local/state/opencode
+
+      # Persistent .NET SDK and NuGet caches
+      - dotnet-home:/home/ubuntu/.dotnet
+      - nuget-packages:/home/ubuntu/.nuget/packages
+
+    # Immutable container root
+    read_only: true
+
+    # Writable temporary filesystems
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    environment:
+      HOME: /home/ubuntu
+      DOTNET_CLI_HOME: /home/ubuntu
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?OPENCODE_PASSWORD must be set}
+
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics,video
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    restart: unless-stopped
+
+volumes:
+  opencode-data:
+  opencode-state:
+  dotnet-home:
+  nuget-packages:
+#networks:
+#  opencode-supervisor:
+#    external: true
+#    name: opencode-supervisor

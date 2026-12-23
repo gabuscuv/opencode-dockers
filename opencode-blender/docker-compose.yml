@@ -1,0 +1,172 @@
+
+name: opencode-blender
+
+services:
+  opencode-blender:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+        OPENCODE_VERSION: ${OPENCODE_VERSION:-latest}
+        BLENDER_VERSION: ${BLENDER_VERSION:-4.5.17}
+        BLENDER_SHA256: ${BLENDER_SHA256:?Set BLENDER_SHA256}
+        BLENDER_MCP_VERSION: ${BLENDER_MCP_VERSION:-latest}
+
+    container_name: opencode-blender
+    hostname: opencode-blender
+
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+    init: true
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+    expose:
+      - "4096"
+
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    
+    networks:
+      agent-internal: {}
+#      opencode-supervisor:
+#        aliases:
+#          - opencode-blender
+
+    environment:
+      HOME: /home/ubuntu
+      DISPLAY: ":99"
+      RESOLUTION: "1280x720x24"
+
+      OPENCODE_CLI_CONFIG_CONTENT: '{"mouse":false}'
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?Set OPENCODE_PASSWORD}
+
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+
+      NO_PROXY: localhost,127.0.0.1,::1
+      no_proxy: localhost,127.0.0.1,::1
+
+      BLENDER_HOST: 127.0.0.1
+      BLENDER_PORT: "9876"
+      BLENDER_MCP_SAFE_MODE: "1"
+
+      UV_CACHE_DIR: /tmp/uv-cache
+      UV_TOOL_DIR: /tmp/uv-tools
+      UV_TOOL_BIN_DIR: /tmp/uv-bin
+      UV_NO_CACHE: "0"
+
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,graphics,utility"
+
+    volumes:
+      - type: bind
+        source: ./workspace
+        target: /workspace
+        bind:
+          create_host_path: true
+      
+      - opencode-data:/home/ubuntu/.local/share/opencode
+      - opencode-state:/home/ubuntu/.local/state/opencode
+
+      - blender-config:/home/ubuntu/.config/blender
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /tmp/.X11-unix:rw,nosuid,nodev,noexec,size=16m,uid=0,gid=0,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    shm_size: 2gb
+
+    cap_drop:
+       - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${NVIDIA_GPU_UUID}"]
+              capabilities: [gpu]
+
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /tmp/.X11-unix/X99 && python3 -c \"import socket; s=socket.socket(); s.settimeout(2); s.connect(('127.0.0.1',9876)); s.close()\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+    stop_grace_period: 30s
+
+  egress-proxy:
+    image: ubuntu/squid:latest
+    container_name: egress-proxy
+    hostname: egress-proxy
+
+    restart: unless-stopped
+
+    networks:
+      agent-internal:
+        ipv4_address: 172.30.0.2
+      egress: {}
+
+    volumes:
+      - ./squid/squid.conf:/etc/squid/squid.conf:ro,Z
+
+    read_only: true
+
+    tmpfs:
+      - /var/spool/squid:rw,nosuid,nodev,noexec,size=128m,uid=13,gid=13,mode=0750
+      - /var/log/squid:rw,nosuid,nodev,noexec,size=64m,uid=13,gid=13,mode=0750
+      - /run:rw,nosuid,nodev,noexec,size=16m
+
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETGID
+      - SETUID
+
+    security_opt:
+      - no-new-privileges:true
+
+    healthcheck:
+      test: ["CMD", "/usr/sbin/squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+networks:
+  agent-internal:
+    name: opencode-internal
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+  egress:
+    name: opencode-egress
+    driver: bridge
+
+  opencode-supervisor:
+    external: true
+    name: opencode-supervisor
+
+volumes:
+  opencode-data:
+  opencode-state:
+  blender-config:
+

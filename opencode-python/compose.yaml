@@ -1,0 +1,53 @@
+name: opencode-development
+
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        OPENCODE_VERSION: "2.6.7"
+
+    container_name: opencode-dev
+
+    working_dir: /workspace/opencode-telegram-bot
+
+    command:
+      - opencode
+      - serve
+      - --hostname
+      - 0.0.0.0
+      - --port
+      - "4096"
+
+    volumes:
+      # Development workspace
+      - type: bind
+        source: ./workspace
+        target: /workspace
+
+      # Persistent OpenCode state and authentication
+      - opencode-data:/home/ubuntu/.local/share/opencode
+      - opencode-state:/home/ubuntu/.local/state/opencode
+      
+    tmpfs:
+      # Temporary filesystem
+      - /tmp:rw,exec,nosuid,size=2g,mode=1777
+      - /run:rw,nosuid,size=64m,mode=755
+      
+      - /home/ubuntu/.config/opencode:rw,nosuid,size=32m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+      
+      # Temporary application cache
+      - /home/ubuntu/.cache:rw,nosuid,size=512m,uid=${HOST_UID:-1000},gid=${HOST_GID:-1000}
+
+    environment:
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:?OPENCODE_PASSWORD must be set}
+      UV_CACHE_DIR: /home/ubuntu/.cache/uv
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+
+    init: true
+    stdin_open: true
+    tty: true
+
+    restart: unless-stopped
